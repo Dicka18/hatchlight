@@ -56,7 +56,7 @@ export const runOnce: RunOnce = async (argv, signal) => {
 	// Already given up: an abort listener would never fire.
 	signal.throwIfAborted();
 	const child = Bun.spawn(argv, {
-		cwd: programFolder(argv[0]),
+		cwd: programFolder(argv[0] ?? ""),
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",

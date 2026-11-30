@@ -28,6 +28,7 @@ import {
 	envVariable,
 	LEGACY_NAME,
 	programPath,
+	safeFolder,
 	ValidationError,
 } from "@hatchlight/core";
 import {
@@ -1415,7 +1416,7 @@ async function output([name = "", ...args]: string[]): Promise<string | null> {
 		const program = programPath(name);
 		if (!program) return null;
 		const child = Bun.spawn([program, ...args], {
-			cwd: "/",
+			cwd: safeFolder(),
 			stdout: "pipe",
 			stderr: "ignore",
 		});

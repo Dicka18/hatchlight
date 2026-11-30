@@ -133,7 +133,7 @@ export type Spawn = (argv: string[]) => {
 
 export const spawnProcess: Spawn = (argv) => {
 	const child = Bun.spawn(argv, {
-		cwd: programFolder(argv[0]),
+		cwd: programFolder(argv[0] ?? ""),
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",

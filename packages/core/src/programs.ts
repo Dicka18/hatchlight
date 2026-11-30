@@ -1,5 +1,5 @@
 import { accessSync, constants, statSync } from "node:fs";
-import { dirname, isAbsolute, posix, win32 } from "node:path";
+import { dirname, posix, resolve, win32 } from "node:path";
 
 type Env = Record<string, string | undefined>;
 
@@ -11,6 +11,17 @@ function localFolder(path: string | undefined): string | null {
 /** Windows' own folder, where its programs are. */
 export function systemRoot(env: Env = process.env): string {
 	return localFolder(env.SystemRoot ?? env.SYSTEMROOT) ?? "C:\\Windows";
+}
+
+/**
+ * A folder only an administrator puts files in. On Windows "/" would be on
+ * whichever drive is current.
+ */
+export function safeFolder(
+	platform: NodeJS.Platform = process.platform,
+	env: Env = process.env,
+): string {
+	return platform === "win32" ? systemRoot(env) : "/";
 }
 
 /**
@@ -65,7 +76,7 @@ export function programPath(
 	const folders = pathFolders(env, platform);
 	// Without a PATH, systems look in these.
 	if (!windows && !env.PATH) {
-		folders.push("/usr/local/bin", "/usr/bin", "/bin");
+		folders.push("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin");
 	}
 	if (windows) {
 		const root = systemRoot(env);
@@ -90,8 +101,8 @@ export function programPath(
 
 /**
  * The folder an engine runs in: its own, as engines also load parts of
- * themselves from the current folder. Undefined for a path that is not whole.
+ * themselves from the current folder.
  */
-export function programFolder(program: string | undefined): string | undefined {
-	return program && isAbsolute(program) ? dirname(program) : undefined;
+export function programFolder(program: string): string {
+	return dirname(resolve(program));
 }

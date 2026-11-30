@@ -10,6 +10,7 @@ import {
 	pathFolders,
 	programFolder,
 	programPath,
+	safeFolder,
 	systemRoot,
 } from "./programs";
 
@@ -94,6 +95,13 @@ describe("programs on Windows", () => {
 		}
 	});
 
+	test("the safe folder is Windows' own there, and the root elsewhere", () => {
+		const env = { SystemRoot: "D:\\WINNT" };
+		expect(safeFolder("win32", env)).toBe("D:\\WINNT");
+		expect(safeFolder("linux", env)).toBe("/");
+		expect(safeFolder("darwin", env)).toBe("/");
+	});
+
 	test("what is started is what was found, or nothing", async () => {
 		const started: string[][] = [];
 		const spawn = (argv: string[]) => {
@@ -134,11 +142,13 @@ describe("programs elsewhere", () => {
 	});
 
 	test("without a PATH, the system's folders are looked in", () => {
-		const runnable = (file: string) => file === "/usr/bin/tar";
+		const runnable = (file: string) =>
+			["/usr/bin/tar", "/usr/sbin/sysctl"].includes(file);
 		for (const env of [{}, { PATH: "" }]) {
-			expect(programPath("tar", { platform: "linux", env, runnable })).toBe(
-				"/usr/bin/tar",
-			);
+			const find = (name: string) =>
+				programPath(name, { platform: "linux", env, runnable });
+			expect(find("tar")).toBe("/usr/bin/tar");
+			expect(find("sysctl")).toBe("/usr/sbin/sysctl");
 		}
 	});
 
@@ -162,9 +172,11 @@ describe("programs elsewhere", () => {
 });
 
 test("engines run in their own folder", async () => {
-	expect(programFolder("sd-cli")).toBeUndefined();
-	expect(programFolder("./engines/sd-cli")).toBeUndefined();
-	expect(programFolder(undefined)).toBeUndefined();
+	expect(programFolder("sd-cli")).toBe(process.cwd());
+	expect(programFolder("./engines/sd-cli")).toBe(
+		join(process.cwd(), "engines"),
+	);
+	expect(programFolder("/e/sd-cli")).toBe("/e");
 	const script = "console.log(process.cwd())";
 	const own = dirname(process.execPath);
 	const seen: string[] = [];
@@ -213,6 +225,8 @@ test("no program is started by its name alone", async () => {
 			name,
 			bare: text.match(/\bspawn(Sync)?\(\s*(\[\s*)?["'`][^"'`]*["'`]/g),
 		}).toEqual({ name, bare: null });
+		// A folder written there is on no particular drive of Windows.
+		expect(text).not.toMatch(/\bcwd: ["'`]/);
 		for (const [, first] of text.matchAll(/Bun\.spawn\(\s*\[\s*([\w.]+)/g)) {
 			expect(WHOLE).toContain(first as string);
 		}
