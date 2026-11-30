@@ -1,9 +1,46 @@
 import { readServerInfo } from "@hatchlight/core";
+import { shortText } from "./client";
+import { VERIFIED, withoutProxy } from "./loopback";
 
 /** How long a server started for this process may take to come up. */
 const START_TIMEOUT_MS = 60_000;
 /** How long an app that is starting may take to say where it listens. */
 const STARTING_APP_MS = 20_000;
+
+/** A server with accounts, or a public demo: it takes no one in unsigned. */
+export class AccountsError extends Error {
+	constructor(readonly mode: string) {
+		super(
+			mode === "demo"
+				? "This Hatchlight is a public demo, which takes no commands: use it in a browser."
+				: "The Hatchlight running here is a server with accounts: make a token in Settings > AI agents, set HATCHLIGHT_TOKEN to it, and add --url <address>.",
+		);
+	}
+}
+
+/**
+ * How the server at an address runs, as it says itself, asked without a
+ * token; null when nothing there says. Follows no redirect.
+ */
+export async function modeAt(
+	origin: string,
+	timeoutMs: number,
+): Promise<string | null> {
+	withoutProxy(origin);
+	const response = await fetch(`${origin}/api/server`, {
+		redirect: "manual",
+		// What it is asked after may use the same connection.
+		tls: VERIFIED,
+		signal: AbortSignal.timeout(timeoutMs),
+	});
+	const text = await shortText(response, timeoutMs);
+	try {
+		const { mode } = JSON.parse(text);
+		return typeof mode === "string" ? mode : null;
+	} catch {
+		return null;
+	}
+}
 
 /** The server at `url`, if it answers soon and like Hatchlight. */
 async function answers(url: string): Promise<boolean> {
@@ -102,6 +139,10 @@ export async function connect(
 		await Bun.sleep(250);
 		const later = await running(dataDir);
 		if (later) return { url: later, started: false };
+		// Something does run here: it may be what lets no one in unsigned.
+		const info = await readServerInfo(dataDir);
+		const mode = info && (await modeAt(info.url, 3000).catch(() => null));
+		if (mode === "server" || mode === "demo") throw new AccountsError(mode);
 	}
 	throw new Error(
 		"Hatchlight is running on this data directory but does not answer",

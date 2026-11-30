@@ -1,4 +1,6 @@
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+import { REMOTE_OPTIONS, UNSAFE } from "@hatchlight/mcp";
+import { ID } from "@hatchlight/tools";
 import type { Api } from "./api";
 
 /**
@@ -49,8 +51,12 @@ export interface Context {
 	io: Io;
 	/** The server's address. */
 	url: string;
-	/** The data directory, as given or the app's. */
-	dataDir: string;
+	/** The data directory, as given or the app's; null with a server elsewhere. */
+	dataDir: string | null;
+	/** The server has accounts, and is used with an API token. */
+	accounts?: boolean;
+	/** What a command to run next is told to use the same server; else nothing. */
+	again?: string;
 	/** The server was started for this command, and stops when it ends. */
 	startedServer: boolean;
 	/** How often something being waited for is looked at. */
@@ -95,6 +101,12 @@ export interface Command {
 	/** Needs no server at all. */
 	offline?: boolean;
 	/**
+	 * Whether it can use a server with accounts, with an API token: true, or
+	 * why it cannot (for what is asked of it, null when it can). Decided here,
+	 * before the server is asked anything.
+	 */
+	remote: true | string | ((asked: string[], values: Values) => string | null);
+	/**
 	 * How Ctrl+C is taken. Unset, it ends the command at once. "once": the
 	 * first stops waiting on something that goes on without the command, the
 	 * second ends it. "repeat": each stops what is being waited on, and one
@@ -126,11 +138,34 @@ export const COMMON_HELP = `  --json            Print the result as JSON, for sc
   --data-dir <p>    The data directory (default: the app's)
   -h, --help        Show this help`;
 
+export const REMOTE_HELP = `On a server with accounts (make a token in its Settings > AI agents):
+  --url <origin>    The server's address. Without it, the Hatchlight on this
+                    computer is used
+  --token <t>       Your API token. Better in HATCHLIGHT_TOKEN: in there,
+                    other users of this computer do not see it
+  --insecure        Allow plain http to a server not on this computer: the
+                    network and any HTTP_PROXY can read the token`;
+
+/** Text of several lines, each written as one. */
+export function lines(write: (line: string) => void, text: string): void {
+	for (const line of text.split("\n")) write(line);
+}
+
+/** JSON whose texts hold nothing a terminal acts on: escaped, not lost. */
+const stringify = (value: unknown, indent?: number) =>
+	JSON.stringify(value, null, indent).replace(UNSAFE, (c) =>
+		c === "\n"
+			? c
+			: c
+					.split("")
+					.map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`)
+					.join(""),
+	);
+
 export const json = (io: Io, value: unknown) =>
-	io.out(JSON.stringify(value, null, 2));
+	lines(io.out, stringify(value, 2));
 /** JSON on one line, for one result among many (JSON Lines). */
-export const jsonLine = (io: Io, value: unknown) =>
-	io.out(JSON.stringify(value));
+export const jsonLine = (io: Io, value: unknown) => io.out(stringify(value));
 
 /** Columns padded to line up. */
 export function table(rows: string[][]): string[] {
@@ -200,6 +235,9 @@ export function id(
 	return value;
 }
 
+/** An id in a command to run next: one a server made up is not for a shell. */
+export const typed = (value: string) => (ID.test(value) ? value : "<id>");
+
 /** Waits a while, or less if `signal` stops it. */
 export function pause(ms: number, signal: AbortSignal): Promise<void> {
 	if (signal.aborted) return Promise.resolve();
@@ -243,7 +281,7 @@ export function parse(
 	try {
 		const { values, positionals } = parseArgs({
 			args,
-			options: { ...COMMON, ...command.options },
+			options: { ...COMMON, ...REMOTE_OPTIONS, ...command.options },
 			allowPositionals: true,
 		});
 		const result = values as Values;

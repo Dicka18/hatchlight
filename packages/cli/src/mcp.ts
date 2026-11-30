@@ -1,6 +1,12 @@
 import { parseArgs } from "node:util";
 import { defaultDataDir } from "@hatchlight/core";
-import { runMcp, runRemoteMcp } from "@hatchlight/mcp";
+import {
+	AccountsError,
+	REMOTE_OPTIONS,
+	reasonOf,
+	runMcp,
+	runRemoteMcp,
+} from "@hatchlight/mcp";
 import { launcher, serverArgs } from "./launcher";
 
 const HELP = `hatchlight mcp — lets an AI agent make pictures and videos with Hatchlight
@@ -20,7 +26,8 @@ Options:
   --url <origin>        A Hatchlight server's address (or HATCHLIGHT_URL)
   --token <t>           Its API token (or HATCHLIGHT_TOKEN, which other
                         programs on this computer cannot read in a process list)
-  --insecure            Allow plain http to a server not on this computer
+  --insecure            Allow plain http to a server not on this computer: the
+                        network and any HTTP_PROXY can read the token
   --allow-paid          Also use paid cloud models, on the user's own keys
   --spend-limit <usd>   With --allow-paid: the most this connection may spend
   --resources <p>       For a packaged app: where its UI and migrations are
@@ -33,9 +40,7 @@ export async function mcp(args: string[]): Promise<void> {
 		args,
 		options: {
 			"data-dir": { type: "string" },
-			url: { type: "string" },
-			token: { type: "string" },
-			insecure: { type: "boolean", default: false },
+			...REMOTE_OPTIONS,
 			"allow-paid": { type: "boolean", default: false },
 			"spend-limit": { type: "string" },
 			resources: { type: "string" },
@@ -75,7 +80,7 @@ export async function mcp(args: string[]): Promise<void> {
 				spendLimitUsd: limit,
 			});
 		} catch (error) {
-			console.error(error instanceof Error ? error.message : String(error));
+			console.error(reasonOf(error));
 			process.exit(1);
 		}
 		return;
@@ -86,5 +91,9 @@ export async function mcp(args: string[]): Promise<void> {
 		serverArgs: serverArgs(values),
 		allowPaid: values["allow-paid"],
 		spendLimitUsd: limit,
+	}).catch((error) => {
+		if (!(error instanceof AccountsError)) throw error;
+		console.error(reasonOf(error));
+		process.exit(1);
 	});
 }

@@ -1352,10 +1352,28 @@ describe("an error", () => {
 	});
 });
 
+test("an id a server made up is not put in a command to paste", async () => {
+	const t = await free([], { accounts: true });
+	t.api.createTurn = (async () => ({
+		session: { id: "ses_1; touch x" },
+		turn: { id: "trn_1", jobs: [{ id: "job_1", status: "running" }] },
+	})) as never;
+	t.api.session = async () => {
+		throw new Error("gone");
+	};
+	await t.run("rank", ["--rounds", "1"]).catch(() => {});
+	expect(t.err.join("\n")).toContain("See: hatchlight status <id>");
+});
+
 describe("the preference offered at the end", () => {
 	/** A round, after which the ranking says this. */
-	async function ranked(typed: string[], rows: object[], args: string[] = []) {
-		const t = await terminal({ typed });
+	async function ranked(
+		typed: string[],
+		rows: object[],
+		args: string[] = [],
+		accounts = false,
+	) {
+		const t = await terminal({ typed, accounts });
 		await t.runtime.models.install("tiny");
 		await t.runtime.models.idle();
 		const ranking = t.api.ranking;
@@ -1412,6 +1430,12 @@ describe("the preference offered at the end", () => {
 			expect(await preferred(t)).toEqual({});
 		});
 	}
+
+	test("is not offered on a server with accounts, where no token may set it", async () => {
+		const t = await ranked(["y", "a", "y"], [row("local/tiny")], [], true);
+		expect(t.prompts).toHaveLength(2);
+		expect(await preferred(t)).toEqual({});
+	});
 
 	test("is not offered without a vote, or with --json", async () => {
 		const t = await ranked(["y", "s", "y"], [row("local/tiny")]);

@@ -9,7 +9,9 @@ import {
 	type Io,
 	id,
 	jsonLine,
+	lines,
 	pause,
+	typed,
 	UsageError,
 	type Values,
 } from "./command";
@@ -121,7 +123,7 @@ async function report(
 	sessionId: string,
 	output: string | null,
 	values: Values,
-	{ api, io }: Context,
+	{ api, io, accounts }: Context,
 ): Promise<boolean> {
 	const turn = (await api.session(sessionId)).turns.find(
 		(t) => t.id === turnId,
@@ -136,7 +138,7 @@ async function report(
 	if (output) {
 		// A picture that cannot be saved does not end the conversation.
 		try {
-			for (const path of await save(api, made, output, false)) {
+			for (const path of await save(api, made, output, false, accounts)) {
 				io.err(`  saved ${path}`);
 			}
 		} catch (error) {
@@ -153,7 +155,7 @@ function show(entry: AssistantEntry, values: Values, io: Io): boolean {
 		jsonLine(io, entry);
 	} else if (message.role === "assistant") {
 		io.status(null);
-		if (message.text.trim()) io.out(message.text.trim());
+		if (message.text.trim()) lines(io.out, message.text.trim());
 		for (const call of message.toolCalls) {
 			io.err(`→ ${call.name} ${shortArgs(call.arguments)}`);
 		}
@@ -196,6 +198,7 @@ ${COMMON_HELP}`,
 			yes: { type: "boolean", default: false },
 		},
 		interruptible: "repeat",
+		remote: true,
 		async run(values, positionals, context) {
 			const { api, io } = context;
 			// A conversation makes many pictures: they go in a folder.
@@ -234,7 +237,9 @@ ${COMMON_HELP}`,
 				if (!text) throw new UsageError("Say what you would like.");
 				const code = await ask(text);
 				if (sessionId && !values.json) {
-					io.err(`Go on with: hatchlight chat --session ${sessionId}`);
+					io.err(
+						`Go on with: hatchlight chat --session ${typed(sessionId)}${context.again ?? ""}`,
+					);
 				}
 				return code;
 			}
@@ -247,7 +252,9 @@ ${COMMON_HELP}`,
 				await ask(text.trim());
 			}
 			if (sessionId)
-				io.err(`Go on later with: hatchlight chat --session ${sessionId}`);
+				io.err(
+					`Go on later with: hatchlight chat --session ${typed(sessionId)}${context.again ?? ""}`,
+				);
 			return EXIT.ok;
 		},
 	},
