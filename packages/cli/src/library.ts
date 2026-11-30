@@ -51,6 +51,7 @@ ${COMMON_HELP}`,
 			model: { type: "string", short: "m" },
 			kind: { type: "string" },
 		},
+		remote: true,
 		async run(values, [action, ...rest], { api, io }) {
 			const kindOf = (value: unknown): LibraryKind | undefined => {
 				if (value == null) return undefined;
@@ -123,7 +124,7 @@ ${COMMON_HELP}`,
 				const entry = await api.addToLibrary(input);
 				if (values.json) json(io, entry);
 				io.err(
-					`Saved the ${entry.kind} ${entry.name}. Use it with: hatchlight generate --${entry.kind} "${entry.name}" <prompt>`,
+					`Saved the ${entry.kind} ${entry.name}. Use it with: hatchlight generate --${kind} "${name}" <prompt>`,
 				);
 				return EXIT.ok;
 			}

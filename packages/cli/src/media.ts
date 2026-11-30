@@ -44,6 +44,7 @@ import {
 	json,
 	jsonLine,
 	table,
+	typed,
 	UsageError,
 	type Values,
 } from "./command";
@@ -74,11 +75,26 @@ const EXTENSIONS: Record<string, string> = {
 	"video/webm": ".webm",
 };
 
-/** The file name extension for a type, such as ".png". */
-export function extension(mime: string): string {
-	return (
-		EXTENSIONS[mime] ?? `.${mime.split("/")[1]?.split(/[;+]/)[0] ?? "bin"}`
-	);
+/** Other pictures and videos, by the second part of their types. */
+const PICTURES = new Set(
+	"apng avif heic heif jpg jxl svg tiff matroska mov ogg quicktime x-matroska".split(
+		" ",
+	),
+);
+
+/**
+ * The file name extension for a type, such as ".png". A server elsewhere
+ * chooses only among those known, so no file becomes a program.
+ */
+export function extension(mime: string, elsewhere = false): string {
+	if (Object.hasOwn(EXTENSIONS, mime)) return EXTENSIONS[mime] as string;
+	const [kind, named = ""] = (mime.split(/[;+]/)[0] ?? "").split("/");
+	const lower = named.trim().toLowerCase();
+	const known = elsewhere
+		? /^(image|video)$/i.test(kind ?? "") &&
+			(PICTURES.has(lower) || `${kind}/${lower}`.toLowerCase() in EXTENSIONS)
+		: /^[a-z0-9.+-]+$/.test(lower);
+	return known ? `.${named.trim()}` : ".bin";
 }
 
 async function isDirectory(path: string): Promise<boolean> {
@@ -110,6 +126,8 @@ export async function save(
 	ids: string[],
 	target: string,
 	force: boolean,
+	/** The server is not the person's own: what it says names no program. */
+	elsewhere = false,
 ): Promise<string[]> {
 	const asFolder = !(await namesFile(target));
 	if (!asFolder && ids.length > 1) throw manyToFile(target);
@@ -121,8 +139,12 @@ export async function save(
 	}
 	const paths: string[] = [];
 	for (const id of ids) {
+		// The name of a file here is not for a server to choose.
+		if (!ASSET_ID.test(id)) throw new Error("Not a picture's id.");
 		const { data, mime } = await api.asset(id);
-		const path = asFolder ? join(target, `${id}${extension(mime)}`) : target;
+		const path = asFolder
+			? join(target, `${id}${extension(mime, elsewhere)}`)
+			: target;
 		if (!asFolder) await mkdir(resolve(path, ".."), { recursive: true });
 		try {
 			await writeFile(path, data, { flag: force ? "w" : "wx" });
@@ -313,7 +335,7 @@ async function make(
 	input: GenerateInput,
 	models: ModelSpec[],
 	values: Values,
-	{ api, io, startedServer, pollMs = 500 }: Context,
+	{ api, io, startedServer, accounts, pollMs = 500, again = "" }: Context,
 ): Promise<number> {
 	const wait = values.wait !== false;
 	if (!wait && startedServer) {
@@ -419,7 +441,13 @@ async function make(
 		let notSaved: string | null = null;
 		if (output && made.length > 0) {
 			try {
-				const paths = await save(api, made, output, values.force === true);
+				const paths = await save(
+					api,
+					made,
+					output,
+					values.force === true,
+					accounts,
+				);
 				for (const [i, asset] of made.entries()) {
 					saved.set(asset, paths[i] as string);
 				}
@@ -459,21 +487,21 @@ async function make(
 		}
 
 		if (notSaved) {
-			io.err(`Not saved: ${notSaved} Save it with \`hatchlight get\`.`);
+			io.err(`Not saved: ${notSaved} Save it with \`hatchlight get${again}\`.`);
 			return EXIT.failed;
 		}
 		if (io.signal.aborted) {
 			io.err(
 				startedServer
 					? "Stopped. The server started for this command stops too, and what was not done with it."
-					: `Stopped waiting; it goes on. See how it stands with: hatchlight status ${session.id}`,
+					: `Stopped waiting; it goes on. See how it stands with: hatchlight status ${typed(session.id)}${again}`,
 			);
 			return EXIT.interrupted;
 		}
 		if (!wait) {
 			if (!values.json) {
 				io.err(
-					`Started. See how it stands with: hatchlight status ${session.id}`,
+					`Started. See how it stands with: hatchlight status ${typed(session.id)}${again}`,
 				);
 			}
 			return EXIT.ok;
@@ -567,6 +595,7 @@ models are free and run on this computer.
   --media <m>       Only models that make image or video
 ${COMMON_HELP}`,
 		options: { media: { type: "string" } },
+		remote: true,
 		async run(values, _, { api, io }) {
 			const media = values.media;
 			if (media != null && media !== "image" && media !== "video") {
@@ -645,6 +674,7 @@ ${COMMON_HELP}`,
 			...WAIT_OPTIONS,
 		},
 		interruptible: "once",
+		remote: true,
 		async run(values, positionals, context) {
 			const prompts = await promptsOf(values, positionals, context.io);
 			const given = (values.ref as string[] | undefined) ?? [];
@@ -785,6 +815,7 @@ ${PAID_HELP}
 ${COMMON_HELP}`,
 		options: WAIT_OPTIONS,
 		interruptible: "once",
+		remote: true,
 		async run(values, positionals, context) {
 			const [image, ...extra] = positionals;
 			if (!image || extra.length > 0) {
@@ -827,6 +858,7 @@ Shows a session's latest turn, and any turn still running.
 
 ${COMMON_HELP}`,
 		options: {},
+		remote: true,
 		async run(values, [session], { api, io }) {
 			const sessionId = id(session, ID, "a session id");
 			const [detail, models] = await Promise.all([
@@ -859,6 +891,7 @@ Lists what was made before, newest first, by words in the prompt.
   -l, --limit <n>   How many to list (default 20)
 ${COMMON_HELP}`,
 		options: { limit: { type: "string", short: "l" } },
+		remote: true,
 		async run(values, positionals, { api, io }) {
 			const limit = integer(values, "limit", 1, 500) ?? 20;
 			const query = positionals.join(" ").trim() || undefined;
@@ -903,6 +936,7 @@ ${COMMON_HELP}`,
 			media: { type: "string" },
 			period: { type: "string" },
 		},
+		remote: true,
 		async run(values, _positionals, { api, io }) {
 			const kind = values.kind as string | undefined;
 			const media = values.media as string | undefined;
@@ -958,6 +992,7 @@ ${COMMON_HELP}`,
 			like: { type: "string", multiple: true },
 			traits: { type: "string" },
 		},
+		remote: true,
 		async run(values, positionals, { api, io }) {
 			const [image, ...extra] = positionals;
 			if (!image || extra.length > 0) {
@@ -1015,7 +1050,8 @@ ${COMMON_HELP}`,
 			output: { type: "string", short: "o" },
 			force: { type: "boolean", default: false },
 		},
-		async run(values, positionals, { api, io }) {
+		remote: true,
+		async run(values, positionals, { api, io, accounts }) {
 			if (positionals.length === 0) {
 				throw new UsageError("Give the id of a picture or video (ast_…).");
 			}
@@ -1024,7 +1060,13 @@ ${COMMON_HELP}`,
 				typeof values.output === "string"
 					? resolve(io.cwd, values.output)
 					: `${io.cwd}/`;
-			const paths = await save(api, ids, target, values.force === true);
+			const paths = await save(
+				api,
+				ids,
+				target,
+				values.force === true,
+				accounts,
+			);
 			if (values.json) {
 				json(
 					io,
@@ -1045,6 +1087,7 @@ Stops a job that is in line or running. Job ids are in \`hatchlight status\`.
 
 ${COMMON_HELP}`,
 		options: {},
+		remote: true,
 		async run(values, [job], { api, io }) {
 			const jobId = id(job, ID, "a job id");
 			await api.cancelJob(jobId);
@@ -1061,10 +1104,18 @@ ${COMMON_HELP}`,
 Runs a job that failed or was stopped again. Job ids are in
 \`hatchlight status\`.
 
+  --allow-paid      Needed on a server with accounts, where the job may be of
+                    a paid model and is paid for again
 ${COMMON_HELP}`,
-		options: {},
-		async run(values, [job], { api, io, startedServer }) {
+		options: { "allow-paid": { type: "boolean", default: false } },
+		remote: true,
+		async run(values, [job], { api, io, startedServer, accounts, again = "" }) {
 			const jobId = id(job, ID, "a job id");
+			if (accounts && values["allow-paid"] !== true) {
+				throw new UsageError(
+					"Running a job again may cost money on a server; pass --allow-paid.",
+				);
+			}
 			if (startedServer) {
 				throw new UsageError(
 					"retry needs Hatchlight running already: a server started for this command would stop the job with it. Start it with `hatchlight`.",
@@ -1072,7 +1123,14 @@ ${COMMON_HELP}`,
 			}
 			await api.retryJob(jobId);
 			if (values.json) json(io, { id: jobId, retried: true });
-			else io.err(`Running ${jobId} again.`);
+			else {
+				// A server may take it and refuse to pay only once it runs.
+				io.err(
+					accounts
+						? `Asked the server to run ${jobId} again: see its session with: hatchlight status <session>${again}`
+						: `Running ${jobId} again.`,
+				);
+			}
 			return EXIT.ok;
 		},
 	},
@@ -1086,6 +1144,7 @@ Opens the running Hatchlight in the browser, at a session if given.
 ${COMMON_HELP}`,
 		options: {},
 		local: true,
+		remote: "open its address in your browser.",
 		async run(values, [session], { api, io, url: base }) {
 			const url =
 				session == null

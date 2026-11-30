@@ -35,6 +35,7 @@ import {
 	integer,
 	json,
 	pause,
+	typed,
 	UsageError,
 	type Values,
 } from "./command";
@@ -412,7 +413,7 @@ interface Undo {
  * jobs that nothing stops.
  */
 async function ending(
-	{ io, stopMs = STOP_MS }: Context,
+	{ io, stopMs = STOP_MS, again = "" }: Context,
 	work: (undo: Undo) => Promise<number>,
 ): Promise<number> {
 	const undo: Undo = {};
@@ -440,7 +441,7 @@ async function ending(
 		process.off("exit", drop);
 		if (undo.running) {
 			io.err(
-				`Could not confirm that what was being made was stopped. ${undo.sessionId ? `See: hatchlight status ${undo.sessionId}` : "Look in the app."}`,
+				`Could not confirm that what was being made was stopped. ${undo.sessionId ? `See: hatchlight status ${typed(undo.sessionId)}${again}` : "Look in the app."}`,
 			);
 		}
 	}
@@ -894,6 +895,9 @@ ${COMMON_HELP}`,
 		},
 		interruptible: "once",
 		stopsOnSignals: true,
+		// Making, picking and reading the ranking; the offer to prefer a model
+		// changes settings, which takes a browser there, and is left out.
+		remote: true,
 		async run(values, positionals, context) {
 			const { api, io } = context;
 			if (!io.interactive) {
@@ -961,7 +965,7 @@ ${COMMON_HELP}`,
 				if (values.json) json(io, ranking);
 				else if (ranking.models.length > 0) showRanking(ranking, io);
 				else io.err("No votes yet.");
-				if (result.votes > 0 && !values.json) {
+				if (result.votes > 0 && !values.json && !context.accounts) {
 					await offerPreference(ranking, kind, context);
 					if (io.signal.aborted) return EXIT.interrupted;
 				}
