@@ -1,17 +1,27 @@
 import { createHmac, randomBytes } from "node:crypto";
 import {
+	constants,
 	copyFile,
 	lstat,
 	mkdir,
 	readdir,
 	readFile,
+	readlink,
 	realpath,
 	rename,
 	rm,
 	stat,
 	writeFile,
 } from "node:fs/promises";
-import { delimiter, dirname, posix, resolve, win32 } from "node:path";
+import {
+	delimiter,
+	dirname,
+	isAbsolute,
+	posix,
+	resolve,
+	sep,
+	win32,
+} from "node:path";
 import {
 	APP_NAME,
 	appEnv,
@@ -144,6 +154,15 @@ export interface AgentsStatus {
 		connected: boolean;
 		/** The entry starts this installation as it is now. */
 		current: boolean;
+		/** A server by this name is there, and it is not this app's. */
+		foreign: boolean;
+		/** Says which entry that is, to replace that one only. */
+		foreignId: string | null;
+		/**
+		 * Its entry from before the rename uses a server elsewhere: connecting
+		 * is refused while it is there.
+		 */
+		oldElsewhere: boolean;
 		policy: AgentPolicy | null;
 		/** Why its settings could not be read, when they could not. */
 		problem: string | null;
@@ -163,6 +182,9 @@ export const NO_AGENTS: AgentsStatus = {
 		available: false,
 		connected: false,
 		current: false,
+		foreign: false,
+		foreignId: null,
+		oldElsewhere: false,
 		policy: null,
 		problem: null,
 	},
@@ -183,6 +205,9 @@ export function wslPath(windows: string): string | null {
 /** The name Hatchlight goes by in agents' settings. */
 const NAME = "hatchlight";
 
+/** Text, or what is written plainly as text. */
+const isPlain = (value: unknown) => value === null || typeof value !== "object";
+
 /**
  * Whether an entry under the old name starts this app as an MCP server:
  * with the same program as now, or with one named after the app then.
@@ -192,6 +217,7 @@ function isOurLegacyEntry(entry: unknown, desktop: Launch): boolean {
 	if (!entry || typeof entry !== "object") return false;
 	const { command, args } = entry as { command?: unknown; args?: unknown };
 	if (typeof command !== "string" || !Array.isArray(args)) return false;
+	if (!args.every(isPlain)) return false;
 	const words = args.map(String);
 	if (!words.includes("mcp")) return false;
 	return (
@@ -324,14 +350,16 @@ function renamedEnv(env: unknown): Record<string, string> {
 	if (!env || typeof env !== "object" || Array.isArray(env)) return {};
 	const before = envVariable(LEGACY_NAME, "");
 	const now = envVariable(APP_NAME, "");
+	const text = (value: unknown) =>
+		isPlain(value) ? String(value) : JSON.stringify(value);
 	const rename = (name: string) =>
 		name.startsWith(before) ? now + name.slice(before.length) : name;
 	return Object.fromEntries(
 		Object.entries(env).map(([key, value]) => [
 			rename(key),
 			key === "WSLENV"
-				? String(value).split(":").map(rename).join(":")
-				: String(value),
+				? text(value).split(":").map(rename).join(":")
+				: text(value),
 		]),
 	);
 }
@@ -475,6 +503,103 @@ function isOurs(entry: unknown, launch: Launch): boolean {
 	);
 }
 
+/** The names its program has had: as installed, as built, and as a preview. */
+const OWN_FILE = new RegExp(
+	`^(${NAMES.join("|")})(-server(-(x86_64|aarch64)-[a-z0-9_-]+)?|-preview)?$`,
+	"i",
+);
+
+/**
+ * What starts Hatchlight, up to `mcp`, as any version wrote it for Claude
+ * Desktop: the path of the program that was running, wherever it was, even
+ * on a network disk, with the path of its script when that was Bun.
+ */
+function isDesktopStart(words: string[], options: string[]): boolean {
+	const isPath = (path = "") => isWhole(path) || isNetwork(path);
+	const [program = "", script = ""] = words;
+	// Linux says so of a running program whose file an upgrade replaced.
+	const file = (program.split(/[\\/]/).at(-1) ?? "")
+		.replace(/ \(deleted\)$/, "")
+		.replace(/\.exe$/i, "");
+	if (words.length === 1) {
+		// One given another name is known by where its resources are, with
+		// nothing but options of Hatchlight's: other programs have resources too.
+		const told = options[0] === "--data-dir" ? options.slice(2) : options;
+		return (
+			isPath(program) &&
+			(OWN_FILE.test(file) ||
+				(told[0] === "--resources" && isPath(told[1]) && areOptions(options)))
+		);
+	}
+	return (
+		words.length === 2 &&
+		/^bun(-debug|-profile)?$/i.test(file) &&
+		isPath(script) &&
+		// A checkout's script, in a folder of any name, or the npm package's.
+		/[\\/](packages[\\/]cli[\\/]src[\\/]index\.ts|bin[\\/]hatchlight\.js)$/.test(
+			script,
+		)
+	);
+}
+
+/** Whether an entry of Claude Desktop's may use a server elsewhere. */
+function usesElsewhere(entry: Record<string, unknown>) {
+	const { command, args, env } = entry;
+	const words = [command, ...(Array.isArray(args) ? args : [])].filter(
+		(word) => typeof word === "string",
+	);
+	const set = isTable(env) ? env : {};
+	// WSLENV passes on to Linux, by name, variables of Windows' own.
+	const passed = typeof set.WSLENV === "string" ? set.WSLENV.split(/[:/]/) : [];
+	return (
+		[entry.url, entry.serverUrl, entry.headers].some((v) => v !== undefined) ||
+		words.some((word) => /^--(url|token)(=|$)/.test(word)) ||
+		// As `env` is given them: NAME=value.
+		words.some((word) => {
+			const [name = "", ...value] = word.split("=");
+			return value.length > 0 && REMOTE_VARIABLE.test(name);
+		}) ||
+		[...Object.keys(set), ...passed].some((name) => REMOTE_VARIABLE.test(name))
+	);
+}
+
+/**
+ * Whether Claude Desktop's entry is this app's own. Only what starts it
+ * counts, not what else it has: connecting again after the rename has kept
+ * options and variables of the person's own, whatever they are. Still, one that
+ * uses a server elsewhere is the person's: it may have a token that is
+ * nowhere else.
+ */
+function isOursInDesktop(entry: unknown, desktop: Launch): boolean {
+	if (!isTable(entry)) return false;
+	const { command, args, env, type = "stdio" } = entry;
+	if (typeof command !== "string" || !Array.isArray(args)) return false;
+	if (!args.every(isPlain) || type !== "stdio") return false;
+	if (!isTable(env ?? {}) || usesElsewhere(entry)) return false;
+	const given = [command, ...args.map(String)];
+	const now = [desktop.command, ...desktop.args];
+	const words = insideWsl(given);
+	const at = words.indexOf("mcp");
+	const start = words.slice(0, at);
+	return (
+		now.every((word, i) => given[i] === word) ||
+		isOurs(entry, desktop) ||
+		(at > 0 &&
+			(isStart(start, desktop) || isDesktopStart(start, words.slice(at + 1))))
+	);
+}
+
+/** Whether Claude Desktop has an entry by the app's name that is not its own. */
+const hasForeign = ({ mcpServers }: Config, desktop: Launch): boolean =>
+	Object.hasOwn(mcpServers ?? {}, NAME) &&
+	!isOursInDesktop(mcpServers?.[NAME], desktop);
+
+/** Whether this app's entry under the old name uses a server elsewhere. */
+function isOldElsewhere(config: Config, desktop: Launch): boolean {
+	const entry = legacyEntry(config, desktop);
+	return isTable(entry) && usesElsewhere(entry);
+}
+
 /**
  * Whether an entry of this app starts this installation as it is now: with
  * nothing beside it that may point it at other data or models.
@@ -535,19 +660,23 @@ const unreadable = (path: string) =>
 	);
 
 /**
- * Claude Desktop's settings, kept as they are. Missing, they are empty;
+ * Claude Desktop's settings, kept as they are, and their text. Missing, they are empty;
  * anything else unreadable is refused, never written over.
  */
-async function readConfig(path: string): Promise<Config> {
+async function readConfig(
+	path: string,
+): Promise<{ config: Config; text: string }> {
 	let raw: string;
 	try {
 		raw = await readFile(path, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			return { config: {}, text: "" };
+		}
 		throw unreadable(path);
 	}
 	const text = raw.replace(/^﻿/, "");
-	if (!text.trim()) return {};
+	if (!text.trim()) return { config: {}, text };
 	let config: unknown;
 	try {
 		config = JSON.parse(text);
@@ -563,7 +692,7 @@ async function readConfig(path: string): Promise<Config> {
 	) {
 		throw unreadable(path);
 	}
-	return config as Config;
+	return { config: config as Config, text };
 }
 
 const agentUnreadable = (path: string, id: AgentId) =>
@@ -598,10 +727,13 @@ async function readSettings(path: string, owner: AgentId): Promise<string> {
 	}
 }
 
-/** Settings written as JSON, kept as they are. */
-async function readAgentConfig(path: string, owner: AgentId): Promise<Config> {
+/** Settings written as JSON, kept as they are, and their text. */
+async function readAgentConfig(
+	path: string,
+	owner: AgentId,
+): Promise<{ config: Config; text: string }> {
 	const text = await readSettings(path, owner);
-	if (!text.trim()) return {};
+	if (!text.trim()) return { config: {}, text };
 	let config: unknown;
 	try {
 		config = JSON.parse(text);
@@ -614,7 +746,7 @@ async function readAgentConfig(path: string, owner: AgentId): Promise<Config> {
 	) {
 		throw agentUnreadable(path, owner);
 	}
-	return config as Config;
+	return { config: config as Config, text };
 }
 
 /** What an agent's settings say of the servers it has. */
@@ -638,7 +770,7 @@ async function readServers(path: string, owner: AgentId): Promise<Servers> {
 		if (!isTable(servers)) throw agentUnreadable(path, owner);
 		return { servers, otherScope: null };
 	}
-	const config = await readAgentConfig(path, owner);
+	const { config } = await readAgentConfig(path, owner);
 	const servers = config.mcpServers ?? {};
 	if (owner !== "claude-code") return { servers, otherScope: null };
 	// Claude Code also keeps here what it has for one project alone, and
@@ -662,21 +794,68 @@ async function readServers(path: string, owner: AgentId): Promise<Servers> {
 }
 
 /**
+ * Copies a file where there is none yet, through a link to nothing if that is
+ * what is there.
+ */
+async function keepCopy(from: string, to: string, hops = 40): Promise<void> {
+	try {
+		await copyFile(from, to, constants.COPYFILE_EXCL);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		const missing = await stat(to).then(
+			() => false,
+			(e) => {
+				if (e.code !== "ENOENT") throw e;
+				return true;
+			},
+		);
+		if (!missing) return;
+		if (hops === 0) throw error;
+		const link = await readlink(to);
+		// Put together as text: the system takes a ".." off only after following
+		// the links before it.
+		const next = isAbsolute(link) ? link : `${dirname(to)}${sep}${link}`;
+		await keepCopy(from, next, hops - 1);
+	}
+}
+
+/**
  * Writes the settings whole or not at all, through a link if it is one,
  * keeping the file's permissions: it often holds other servers' keys. The
- * first time, what was there is kept beside it.
+ * first time, what was there is kept beside it. Refused when the file is no
+ * longer the `text` that was read. That leaves a moment between the last look and
+ * the writing, as nothing can lock the file: it narrows it, and does not close it.
+ *
+ * The copy is made in that moment too, which makes it longer the first time:
+ * made sooner, a refused write would leave one of settings it did not change.
+ * One that is there, whoever made it, is never written over nor removed. So
+ * one stays when the renaming fails after it, or if it was cut short.
  */
-async function writeConfig(path: string, config: Config): Promise<void> {
+async function writeConfig(
+	path: string,
+	config: Config,
+	text: string,
+	agent: string,
+): Promise<void> {
 	await mkdir(dirname(path), { recursive: true });
 	const target = await realpath(path).catch(() => path);
 	const before = await stat(target).catch(() => null);
 	const backup = `${target}.before-hatchlight`;
-	if (before && !(await exists(backup))) await copyFile(target, backup);
 	const tmp = `${target}.${crypto.randomUUID()}.tmp`;
 	try {
 		await writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, {
 			mode: before ? before.mode & 0o777 : 0o600,
 		});
+		const now = await readFile(path, "utf8").catch((error) => {
+			if (error.code === "ENOENT") return null;
+			throw error;
+		});
+		if ((now ?? "").replace(/^\uFEFF/, "") !== text) {
+			throw settingsChanged(agent);
+		}
+		if (now !== null) {
+			await keepCopy(target, backup);
+		}
 		await rename(tmp, target);
 	} catch (error) {
 		await rm(tmp, { force: true });
@@ -691,11 +870,11 @@ async function hasSettings({ id, config }: AgentTarget): Promise<boolean> {
 	return exists(id === "claude-code" ? config : dirname(config));
 }
 
-const notOurs = (id: AgentId) =>
+const notOurs = (agent: string) =>
 	new ValidationError(
-		`${AGENT_NAMES[id]} has a server named ${NAME} that is not this app's, so it is left as it is`,
+		`${agent} has a server named ${NAME} that is not this app's, so it is left as it is`,
 		"agentEntryExists",
-		{ agent: AGENT_NAMES[id] },
+		{ agent },
 	);
 
 const manual = (id: AgentId) =>
@@ -721,11 +900,25 @@ const alreadyThere = (agent: string) =>
 		{ agent },
 	);
 
-const entryChanged = (id: AgentId) =>
+const entryChanged = (agent: string) =>
 	new ValidationError(
-		`The server named ${NAME} in ${AGENT_NAMES[id]} is not the one that was to be replaced, so nothing was changed`,
+		`The server named ${NAME} in ${agent} is not the one that was to be replaced, so nothing was changed`,
 		"agentEntryChanged",
-		{ agent: AGENT_NAMES[id] },
+		{ agent },
+	);
+
+const settingsChanged = (agent: string) =>
+	new ValidationError(
+		`${agent}'s settings changed meanwhile, so they were left as they are`,
+		"agentSettingsChanged",
+		{ agent },
+	);
+
+const oldElsewhere = (agent: string) =>
+	new ValidationError(
+		`${agent} has a server under this app's old name that uses a Hatchlight elsewhere, and its token may be nowhere else, so nothing can be connected while it is there`,
+		"agentOldElsewhere",
+		{ agent },
 	);
 
 const notConfirmed = (id: AgentId) =>
@@ -869,7 +1062,7 @@ export class Agents {
 		}
 		let config: Config;
 		try {
-			config = await readConfig(path);
+			({ config } = await readConfig(path));
 		} catch (error) {
 			return {
 				agents,
@@ -884,11 +1077,12 @@ export class Agents {
 			};
 		}
 		const named = config.mcpServers?.[NAME];
+		const foreign = hasForeign(config, desktop);
 		// Connected before the rename: it still works, and connecting again
 		// moves it to the new name.
-		const entry = (named ?? legacyEntry(config, desktop)) as
-			| { command?: unknown; args?: unknown }
-			| undefined;
+		const entry = (
+			foreign ? undefined : (named ?? legacyEntry(config, desktop))
+		) as { command?: unknown; args?: unknown } | undefined;
 		const args = Array.isArray(entry?.args) ? entry.args.map(String) : [];
 		return {
 			agents,
@@ -902,6 +1096,9 @@ export class Agents {
 					named != null &&
 					entry?.command === desktop.command &&
 					desktop.args.every((arg, i) => args[i] === arg),
+				foreign,
+				foreignId: foreign ? this.idOf(named) : null,
+				oldElsewhere: isOldElsewhere(config, desktop),
 				policy: entry ? policyOf(args) : null,
 				problem: null,
 			},
@@ -910,9 +1107,15 @@ export class Agents {
 
 	/**
 	 * Adds Hatchlight to Claude Desktop, or updates what it may spend; with
-	 * `onlyNew`, only adds it, where nothing has its name, old or new.
+	 * `onlyNew`, only adds it, where nothing has its name, old or new. An
+	 * entry that is not this app's is replaced, and nothing of it kept, only
+	 * when `replace` is its `foreignId`.
 	 */
-	connectClaudeDesktop(policy: AgentPolicy, onlyNew = false): Promise<void> {
+	connectClaudeDesktop(
+		policy: AgentPolicy,
+		onlyNew = false,
+		replace?: string,
+	): Promise<void> {
 		return this.change(async (config, { desktop }) => {
 			const named = config.mcpServers ?? {};
 			if (
@@ -921,6 +1124,17 @@ export class Agents {
 			) {
 				throw alreadyThere("Claude Desktop");
 			}
+			// Even one agreed to be replaced: this one was not.
+			if (isOldElsewhere(config, desktop)) throw oldElsewhere("Claude Desktop");
+			const foreign = hasForeign(config, desktop);
+			// The person agreed to replace what they were shown, only that.
+			if (
+				replace !== undefined &&
+				!(foreign && this.idOf(named[NAME]) === replace)
+			) {
+				throw entryChanged("Claude Desktop");
+			}
+			if (foreign && replace === undefined) throw notOurs("Claude Desktop");
 			// Replacing the entry from before the rename keeps what the person
 			// added to it.
 			const before = config.mcpServers?.[NAME]
@@ -949,9 +1163,17 @@ export class Agents {
 		});
 	}
 
+	/**
+	 * Takes this app's entries out of Claude Desktop, under both names. One
+	 * that is not this app's stays, also when there is an old one of ours to take
+	 * out beside it.
+	 */
 	disconnectClaudeDesktop(): Promise<void> {
 		return this.change(async (config, { desktop }) => {
+			const foreign = hasForeign(config, desktop);
 			const removed = removeLegacyEntry(config, desktop);
+			if (foreign && !removed) throw notOurs("Claude Desktop");
+			if (foreign) return true;
 			if (!config.mcpServers?.[NAME]) return removed;
 			const { [NAME]: _, ...rest } = config.mcpServers;
 			config.mcpServers = rest;
@@ -972,8 +1194,10 @@ export class Agents {
 					"claudeNotFound",
 				);
 			}
-			const config = await readConfig(path);
-			if (await edit(config, setup)) await writeConfig(path, config);
+			const { config, text } = await readConfig(path);
+			if (await edit(config, setup)) {
+				await writeConfig(path, config, text, "Claude Desktop");
+			}
 		};
 		const next = this.queue.then(run, run);
 		this.queue = next.catch(() => {});
@@ -1050,7 +1274,7 @@ export class Agents {
 			const { launch, config, program } = target;
 			if (id === "cursor") {
 				if (!config) throw manual(id);
-				const settings = await readAgentConfig(config, id);
+				const { config: settings, text } = await readAgentConfig(config, id);
 				const servers = settings.mcpServers ?? {};
 				const entry = Object.hasOwn(servers, NAME) ? servers[NAME] : undefined;
 				const ours = isOurs(entry, launch);
@@ -1062,9 +1286,9 @@ export class Agents {
 					replace !== undefined &&
 					!(foreign && this.idOf(entry) === replace)
 				) {
-					throw entryChanged(id);
+					throw entryChanged(AGENT_NAMES[id]);
 				}
-				if (foreign && replace === undefined) throw notOurs(id);
+				if (foreign && replace === undefined) throw notOurs(AGENT_NAMES[id]);
 				// What the person added to this app's own entry stays.
 				const before = ours && isTable(entry) ? entry : {};
 				const env = {
@@ -1082,7 +1306,7 @@ export class Agents {
 						...(Object.keys(env).length > 0 && { env }),
 					},
 				};
-				await writeConfig(config, settings);
+				await writeConfig(config, settings, text, AGENT_NAMES[id]);
 				return;
 			}
 			if (id === "vscode" || !program || !config) throw manual(id);
@@ -1126,17 +1350,18 @@ export class Agents {
 			if (id === "claude-code" && program) {
 				const { servers } = await readServers(config, id);
 				if (!Object.hasOwn(servers, NAME)) return;
-				if (!isOurs(servers[NAME], launch)) throw notOurs(id);
+				if (!isOurs(servers[NAME], launch)) throw notOurs(AGENT_NAMES[id]);
 				await this.ask(target, removeCommand(program));
 				const after = await readServers(config, id);
 				if (Object.hasOwn(after.servers, NAME)) throw notConfirmed(id);
 				return;
 			}
-			const settings = await readAgentConfig(config, id);
+			const { config: settings, text } = await readAgentConfig(config, id);
 			const { [NAME]: entry, ...rest } = settings.mcpServers ?? {};
 			if (!Object.hasOwn(settings.mcpServers ?? {}, NAME)) return;
-			if (!isOurs(entry, launch)) throw notOurs(id);
-			await writeConfig(config, { ...settings, mcpServers: rest });
+			if (!isOurs(entry, launch)) throw notOurs(AGENT_NAMES[id]);
+			const after = { ...settings, mcpServers: rest };
+			await writeConfig(config, after, text, AGENT_NAMES[id]);
 		});
 	}
 
