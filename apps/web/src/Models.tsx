@@ -1,3 +1,4 @@
+import { localFit } from "@hatchlight/core/recommend";
 import type {
 	CommercialUse,
 	Fit,
@@ -40,7 +41,6 @@ import {
 	filterLocal,
 	type LocalCategory,
 	type LocalFilter,
-	localFit,
 	recommendedLocal,
 	sortLocal,
 } from "./recommend";
