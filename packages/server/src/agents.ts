@@ -27,6 +27,7 @@ import {
 	appEnv,
 	envVariable,
 	LEGACY_NAME,
+	programPath,
 	ValidationError,
 } from "@hatchlight/core";
 import {
@@ -1409,9 +1410,11 @@ export class Agents {
 }
 
 /** A program's output, or null if it fails or takes more than a moment. */
-async function output(argv: string[]): Promise<string | null> {
+async function output([name = "", ...args]: string[]): Promise<string | null> {
 	try {
-		const child = Bun.spawn(argv, {
+		const program = programPath(name);
+		if (!program) return null;
+		const child = Bun.spawn([program, ...args], {
 			cwd: "/",
 			stdout: "pipe",
 			stderr: "ignore",

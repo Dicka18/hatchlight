@@ -1,3 +1,5 @@
+import { type FindProgram, programPath } from "@hatchlight/core";
+
 /**
  * How this same program starts a Hatchlight server: a compiled one by
  * itself, Bun with this script otherwise. A compiled program's script is
@@ -9,15 +11,25 @@ export function launcher(): string[] {
 }
 
 /** Opens an address in the browser, if this system has a way to. */
-export function openInBrowser(url: string): void {
+export function openInBrowser(
+	url: string,
+	platform: NodeJS.Platform = process.platform,
+	find: FindProgram = (name) => programPath(name, { platform }),
+	spawn: (
+		argv: string[],
+		options: { stdio: ["ignore", "ignore", "ignore"] },
+	) => unknown = Bun.spawn,
+): void {
 	const opener =
-		process.platform === "darwin"
+		platform === "darwin"
 			? "open"
-			: process.platform === "win32"
+			: platform === "win32"
 				? "explorer"
 				: "xdg-open";
 	try {
-		Bun.spawn([opener, url], { stdio: ["ignore", "ignore", "ignore"] });
+		const program = find(opener);
+		if (program)
+			spawn([program, url], { stdio: ["ignore", "ignore", "ignore"] });
 	} catch {
 		// No browser launcher available; the address was printed.
 	}

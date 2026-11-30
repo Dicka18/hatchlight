@@ -2,7 +2,12 @@ import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
-import { APP_NAME, envVariable, LEGACY_NAME } from "@hatchlight/core";
+import {
+	APP_NAME,
+	envVariable,
+	LEGACY_NAME,
+	systemRoot,
+} from "@hatchlight/core";
 
 type Env = Record<string, string | undefined>;
 
@@ -79,7 +84,8 @@ export function runProgram(
 	const windows = process.platform === "win32";
 	return new Promise((done) => {
 		const child = spawn(program, args, {
-			cwd: "/",
+			// On Windows "/" is on whichever drive is current.
+			cwd: windows ? systemRoot() : "/",
 			env: options.env,
 			stdio: ["ignore", "pipe", "pipe"],
 			shell: false,
