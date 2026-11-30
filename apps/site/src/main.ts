@@ -9,6 +9,7 @@ import de from "./locales/de.json";
 import en from "./locales/en.json";
 import es from "./locales/es.json";
 import fr from "./locales/fr.json";
+import ja from "./locales/ja.json";
 import ptBR from "./locales/pt-BR.json";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -29,6 +30,7 @@ const CATALOGS: Record<string, Record<string, string>> = {
 	es,
 	de,
 	fr,
+	ja,
 };
 const language = matchLanguage(
 	[document.documentElement.lang],

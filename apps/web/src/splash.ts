@@ -9,6 +9,7 @@ import de from "./locales/de.json";
 import en from "./locales/en.json";
 import es from "./locales/es.json";
 import fr from "./locales/fr.json";
+import ja from "./locales/ja.json";
 import ptBR from "./locales/pt-BR.json";
 
 /**
@@ -22,10 +23,11 @@ const catalogs: Record<string, Partial<Record<keyof typeof en, Message>>> = {
 	es,
 	de,
 	fr,
+	ja,
 };
 const language = matchLanguage(
 	navigator.languages ?? [],
-	["en", "pt-BR", "es", "de", "fr"],
+	["en", "pt-BR", "es", "de", "fr", "ja"],
 	"en",
 );
 const { t } = createTranslator(language, en, catalogs[language]);

@@ -19,4 +19,5 @@ export const LANGUAGES: SiteLanguage[] = [
 	{ code: "es", name: "Español", path: "es/", ogLocale: "es_ES" },
 	{ code: "de", name: "Deutsch", path: "de/", ogLocale: "de_DE" },
 	{ code: "fr", name: "Français", path: "fr/", ogLocale: "fr_FR" },
+	{ code: "ja", name: "日本語", path: "ja/", ogLocale: "ja_JP" },
 ];
