@@ -33,7 +33,7 @@ export function Row({
 	/** Keeps what is inside while closed, such as a form half filled in. */
 	keepMounted?: boolean;
 	tour?: string;
-	heading?: "h2" | "h3";
+	heading?: "h2" | "h3" | "h4";
 	className?: string;
 	children: ReactNode;
 }) {
@@ -83,5 +83,34 @@ export function Row({
 			</CollapsibleContent>
 			{alwaysAt === "end" && pinned}
 		</Collapsible>
+	);
+}
+
+/** One thing to set: what it is, with its control at the end of the line. */
+export function Setting({
+	label,
+	htmlFor,
+	hint,
+	children,
+}: {
+	label: ReactNode;
+	/** The control this names, when it is not a button of its own name. */
+	htmlFor?: string;
+	hint?: ReactNode;
+	children?: ReactNode;
+}) {
+	const Name = htmlFor ? "label" : "span";
+	return (
+		<div className="flex min-h-14 min-w-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-2 py-2.5">
+			<div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
+				<Name htmlFor={htmlFor} className="text-sm wrap-break-word">
+					{label}
+				</Name>
+				{hint && (
+					<div className="text-[13px] leading-relaxed text-dim">{hint}</div>
+				)}
+			</div>
+			{children}
+		</div>
 	);
 }
