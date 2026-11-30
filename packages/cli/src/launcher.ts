@@ -1,23 +1,32 @@
-import { type FindProgram, programPath } from "@hatchlight/core";
+import { resolve } from "node:path";
+import { type FindProgram, programPath, safeFolder } from "@hatchlight/core";
+
+/** Whether this is a compiled program: its script is not a file. */
+export const isCompiled = (script = Bun.main) => /\$bunfs|~BUN/.test(script);
 
 /**
  * How this same program starts a Hatchlight server: a compiled one by
- * itself, Bun with this script otherwise. A compiled program's script is
- * not a file.
+ * itself, Bun with this script otherwise.
  */
 export function launcher(): string[] {
-	const compiled = /\$bunfs|~BUN/.test(Bun.main);
-	return compiled ? [process.execPath] : [process.execPath, Bun.main];
+	return isCompiled() ? [process.execPath] : [process.execPath, Bun.main];
 }
 
-/** Opens an address in the browser, if this system has a way to. */
+/**
+ * Opens an address in the browser, or a file, if this system has a way to:
+ * from a safe folder, as what opens it finds others by name.
+ */
 export function openInBrowser(
-	url: string,
+	target: string,
 	platform: NodeJS.Platform = process.platform,
 	find: FindProgram = (name) => programPath(name, { platform }),
 	spawn: (
 		argv: string[],
-		options: { stdio: ["ignore", "ignore", "ignore"] },
+		options: {
+			cwd: string;
+			env: NodeJS.ProcessEnv;
+			stdio: ["ignore", "ignore", "ignore"];
+		},
 	) => unknown = Bun.spawn,
 ): void {
 	const opener =
@@ -28,8 +37,13 @@ export function openInBrowser(
 				: "xdg-open";
 	try {
 		const program = find(opener);
-		if (program)
-			spawn([program, url], { stdio: ["ignore", "ignore", "ignore"] });
+		if (!program) return;
+		const address = /^[a-z][a-z\d+.-]+:\/\//i.test(target);
+		spawn([program, address ? target : resolve(target)], {
+			cwd: safeFolder(platform),
+			env: process.env,
+			stdio: ["ignore", "ignore", "ignore"],
+		});
 	} catch {
 		// No browser launcher available; the address was printed.
 	}

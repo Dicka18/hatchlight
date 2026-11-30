@@ -5,6 +5,7 @@ import {
 	LEGACY_NAME,
 	safeFolder,
 } from "@hatchlight/core";
+import { isCompiled } from "./launcher";
 
 /** Variables that name a folder or a file, read now or later. */
 const PATH_VARIABLES = [
@@ -35,16 +36,19 @@ const PATH_VARIABLES = [
 /**
  * Leaves the folder the server was started in, so nothing it starts finds
  * programs, libraries or modules there. What the environment names from that
- * folder is made whole first. A source checkout run with `--watch` stays:
- * Bun starts it again from the current folder.
+ * folder is made whole first, for this process and the programs it gives
+ * this environment; the others get the one this process was started with.
+ * A source checkout run with `--watch` stays: Bun starts it again from the
+ * current folder.
  */
 export function leaveFolder(
 	env: Record<string, string | undefined> = process.env,
 	chdir: (folder: string) => void = process.chdir,
 	bunArgs: string[] = process.execArgv,
+	compiled = isCompiled(),
 ): void {
 	for (const name of PATH_VARIABLES) {
 		if (env[name]) env[name] = resolve(env[name]);
 	}
-	if (!bunArgs.includes("--watch")) chdir(safeFolder());
+	if (compiled || !bunArgs.includes("--watch")) chdir(safeFolder());
 }

@@ -28,6 +28,8 @@ describe("leaving the folder it was started in", () => {
 			HATCHLIGHT_ENGINES_DIR: "",
 			OPEN_REEL_SECRET_FILE: "./key",
 			XDG_DATA_HOME: "share",
+			HOME: "home",
+			TMPDIR: "tmp",
 			CODEX_HOME: ".codex",
 			PATH: ".:bin",
 			HATCHLIGHT_MODE: "server",
@@ -41,6 +43,8 @@ describe("leaving the folder it was started in", () => {
 			HATCHLIGHT_ENGINES_DIR: "",
 			OPEN_REEL_SECRET_FILE: resolve("key"),
 			XDG_DATA_HOME: resolve("share"),
+			HOME: resolve("home"),
+			TMPDIR: resolve("tmp"),
 			CODEX_HOME: resolve(".codex"),
 			PATH: ".:bin",
 			HATCHLIGHT_MODE: "server",
@@ -52,6 +56,9 @@ describe("leaving the folder it was started in", () => {
 		const went: string[] = [];
 		leaveFolder({}, (folder) => went.push(folder), ["--watch"]);
 		expect(went).toEqual([]);
+		// A compiled program may be given it too, by BUN_OPTIONS.
+		leaveFolder({}, (folder) => went.push(folder), ["--watch"], true);
+		expect(went).toEqual([safeFolder()]);
 	});
 });
 
@@ -115,12 +122,12 @@ echo "C:\\\\planted"`,
 		marks: () => lines(marks),
 		log: () => lines(log),
 		/** Runs a script of this repository in the planted folder. */
-		run: async (code: string) => {
+		run: async (code: string, more: Record<string, string> = {}) => {
 			const file = join(root, "run.ts");
 			await writeFile(file, code);
 			const child = Bun.spawn([process.execPath, file], {
 				cwd: here,
-				env,
+				env: { ...env, ...more },
 				stdout: "pipe",
 				stderr: "pipe",
 			});
@@ -152,7 +159,7 @@ describe.if(process.platform === "linux")(
 		});
 
 		test("are not what is asked, and what is asked runs elsewhere", async () => {
-			const { run, marks, log } = await planted();
+			const { here, env, run, marks, log } = await planted();
 			const from = (path: string) =>
 				JSON.stringify(join(ROOT, "packages", path));
 			await run(`
@@ -173,6 +180,14 @@ describe.if(process.platform === "linux")(
 			await appHomes();
 			await windowsPath("/x");
 		`);
+			// Those asked from the root: there, this names the planted folder.
+			await run(
+				`
+			import { agentsSetup } from ${from("server/src/agents.ts")};
+			await agentsSetup({ platform: "linux", mounts: async () => "" });
+		`,
+				{ PATH: `${here.slice(1)}:${env.PATH}` },
+			);
 			const named = (await marks()).filter((name) => PROGRAMS.includes(name));
 			expect(named).toEqual([]);
 		});
