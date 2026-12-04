@@ -169,6 +169,8 @@ system are built by the `Desktop` workflow.
   high or critical vulnerability.
 - **Workflows / zizmor**: only when `.github/` changes, checks the workflows for
   unsafe patterns.
+- **CodeQL** (GitHub's default setup): looks for security problems in the code,
+  on `main` and on pull requests from branches of this repository.
 
 If this is your first pull request here, a maintainer has to approve the checks
 before they run. Pull requests from forks never receive the project's secrets.
