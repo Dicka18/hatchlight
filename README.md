@@ -121,9 +121,10 @@ settings that made it, and you can search it.
 A short guided tour, offered after the first picture and kept under
 **Tutorial**, shows where models, styles, cloud keys and the gallery are.
 
-The interface speaks English and Brazilian Portuguese, works on phones and
-tablets as well as desktops, and can be used with the keyboard and a screen
-reader. More languages are welcome: see [Translate](CONTRIBUTING.md#translate).
+The interface speaks English, Brazilian Portuguese, Spanish, German, French and
+Japanese, works on phones and tablets as well as desktops, and can be used with
+the keyboard and a screen reader. More languages are welcome: see
+[Translate](CONTRIBUTING.md#translate).
 
 ## Where it runs
 
